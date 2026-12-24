@@ -2,9 +2,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote
 
-from bases import Base, metadata_fields, read_bases
+from bases import Base, connector_error, metadata_fields, read_bases
 from inspector import Field, Target, form_results, inspect_target, parse_link
 from window import EXAMPLE, SAMPLE
 
@@ -86,6 +87,17 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(items["ERP"].connection, 'Srvr="host:1541";Ref="База";')
         with self.assertRaises(ValueError):
             _ = Base("host", 'ERP";Usr="a').connection
+
+    @patch("bases.BITS", 64)
+    def test_connector_error(self):
+        error = NS(hresult=-2147221164, strerror="Класс не зарегистрирован")
+        with patch("bases.registration", side_effect=["регистрация не найдена", "найден"]):
+            message = connector_error(error)
+        self.assertIn("0x80040154", message)
+        self.assertIn("32-разрядный Python", message)
+        self.assertIn("Вход в базу ещё не выполнялся", message)
+        with patch("bases.registration", return_value="регистрация не найдена"):
+            self.assertIn("установщике платформы", connector_error(error))
 
     def test_metadata_collection(self):
         def collection(*items):

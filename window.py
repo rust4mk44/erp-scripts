@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from bases import Base, load_live, profiles
+from bases import Base, check_connector, load_live, profiles
 from inspector import inspect_target, parse_link
 
 
@@ -14,6 +14,34 @@ OFFLINE = "Выгрузка XML • без подключения"
 MANUAL = "Сервер 1С • Windows / AD"
 EXAMPLE = "e1cib/data/Документ.ЗаказКлиента"
 SAMPLE = Path(__file__).with_name("demo")
+
+
+def edit_shortcut(event):
+    # Windows передаёт одинаковый виртуальный код физической клавиши в RU и EN.
+    action = {65: "SelectAll", 67: "Copy", 86: "Paste", 88: "Cut"}.get(event.keycode)
+    if action and not event.state & 0x8:
+        event.widget.event_generate(f"<<{action}>>")
+        return "break"
+
+
+def enable_editing(widget):
+    if widget.tk.call("tk", "windowingsystem") == "win32":
+        widget.bind("<Control-KeyPress>", edit_shortcut)
+    menu = tk.Menu(widget, tearoff=False)
+    for title, key, action in (("Копировать", "C", "Copy"), ("Вырезать", "X", "Cut"),
+                               ("Вставить", "V", "Paste"), ("Выделить всё", "A", "SelectAll")):
+        menu.add_command(label=title, accelerator="Ctrl+" + key,
+                         command=lambda a=action: widget.event_generate(f"<<{a}>>"))
+
+    def popup(event):
+        widget.focus_set()
+        selected = bool(widget.tag_ranges("sel")) if isinstance(widget, tk.Text) else widget.selection_present()
+        editable = str(widget.cget("state")) == "normal"
+        for i, available in enumerate((selected, selected and editable, editable)):
+            menu.entryconfigure(i, state="normal" if available else "disabled")
+        menu.tk_popup(event.x_root, event.y_root)
+
+    widget.bind("<Button-3>", popup)
 
 
 class Window:
@@ -46,7 +74,9 @@ class Window:
 
         label(1, "База 1С")
         self.source = ttk.Combobox(box, state="readonly", values=[*self.bases, MANUAL, OFFLINE, DEMO])
-        self.source.grid(row=1, column=1, columnspan=2, sticky="ew")
+        self.source.grid(row=1, column=1, sticky="ew")
+        self.check = ttk.Button(box, text="Проверить COM", command=lambda: self.start(check_only=True))
+        self.check.grid(row=1, column=2, sticky="ew", padx=(10, 0))
         self.source.bind("<<ComboboxSelected>>", self.select_source)
         self.server, self.ref, self.folder, self.link, self.filter = [tk.StringVar() for _ in range(5)]
         self.address = ttk.Frame(box)
@@ -65,11 +95,17 @@ class Window:
         self.browse = ttk.Button(box, text="Выбрать папку…", command=self.choose_folder)
         self.browse.grid(row=3, column=2, padx=(10, 0), sticky="ew")
         label(4, "Ссылка 1С")
-        ttk.Entry(box, textvariable=self.link).grid(row=4, column=1, sticky="ew")
+        link_box = ttk.Frame(box)
+        link_box.grid(row=4, column=1, sticky="ew")
+        self.link_entry = ttk.Entry(link_box, textvariable=self.link)
+        self.link_entry.pack(side="left", fill="x", expand=True)
+        self.paste = ttk.Button(link_box, text="Вставить", command=self.paste_link)
+        self.paste.pack(side="right", padx=(6, 0))
         self.run = ttk.Button(box, text="Разобрать", command=self.start)
         self.run.grid(row=4, column=2, padx=(10, 0), sticky="ew")
         label(5, "Поиск поля")
-        ttk.Entry(box, textvariable=self.filter).grid(row=5, column=1, columnspan=2, sticky="ew")
+        self.search = ttk.Entry(box, textvariable=self.filter)
+        self.search.grid(row=5, column=1, columnspan=2, sticky="ew")
         self.status = ttk.Label(box, foreground="#235a80", wraplength=780)
         self.status.grid(row=6, column=0, columnspan=3, sticky="w", pady=6)
         panel = ttk.Frame(box)
@@ -92,6 +128,8 @@ class Window:
         self.copy.grid(row=8, column=2, sticky="e", pady=8)
         self.output = ScrolledText(box, font=("Consolas", 11), height=7, wrap="word", state="disabled")
         self.output.grid(row=9, column=0, columnspan=3, sticky="nsew")
+        for widget in (*self.address_entries, self.xml, self.link_entry, self.search, self.output):
+            enable_editing(widget)
         self.filter.trace_add("write", self.show_rows)
         self.version = 0
         for var in (self.link, self.folder, self.server, self.ref):
@@ -99,6 +137,19 @@ class Window:
         root.bind("<Return>", lambda _: self.start())
         self.source.set(next(iter(self.bases), DEMO))
         self.select_source()
+
+    def paste_link(self):
+        try:
+            text = self.root.clipboard_get().strip()
+        except tk.TclError:
+            text = ""
+        if not text:
+            self.status.configure(text="В буфере нет доступного текста. Скопируйте ссылку в 1С.")
+            return
+        self.link.set(text)
+        self.link_entry.focus_set()
+        self.link_entry.icursor("end")
+        self.link_entry.xview_moveto(0)
 
     def choose_folder(self):
         folder = filedialog.askdirectory(title="Корень выгрузки с Documents или Catalogs")
@@ -133,8 +184,11 @@ class Window:
         self.status.configure(text="Выберите корень выгрузки и вставьте ссылку." if self.source.get() == OFFLINE
                               else "Вход от имени текущего пользователя Windows. XML нужен для проверки привязок формы.")
 
-    def start(self):
+    def start(self, check_only=False):
         if self.busy:
+            return
+        if check_only:
+            self.launch(check_connector, None)
             return
         self.reset()
         mode = self.source.get()
@@ -149,20 +203,29 @@ class Window:
             self.status.configure(text=str(exc))
             return
         base = None if mode in (DEMO, OFFLINE) else Base(self.server.get(), self.ref.get())
+
+        def inspect():
+            fields = load_live(base, target) if base else None
+            return inspect_target(target, folder, fields)
+
+        self.launch(inspect, target)
+
+    def launch(self, task, target):
         version = self.version
 
         def worker():
             try:
-                fields = load_live(base, target) if base else None
-                result = inspect_target(target, folder, fields)
+                result = task()
             except Exception as exc:
                 result = str(exc) or type(exc).__name__
             self.queue.put((version, target, result))
 
         self.busy = True
+        self.check.configure(state="disabled")
         self.run.configure(state="disabled")
         self.source.configure(state="disabled")
-        self.status.configure(text="Читаю метаданные…")
+        if target is not None:
+            self.status.configure(text="Читаю метаданные…")
         Thread(target=worker, daemon=True).start()
         self.root.after(60, self.finish)
 
@@ -173,13 +236,17 @@ class Window:
             self.root.after(60, self.finish)
             return
         self.busy = False
+        self.check.configure(state="normal")
         self.run.configure(state="normal")
         self.source.configure(state="readonly")
+        if target is None:
+            self.report("Проверка COM без входа в базу", result)
+            return
         if version != self.version:
             return
         if isinstance(result, str):
             self.status.configure(text="Не удалось прочитать данные.")
-            messagebox.showerror("Разбор формы", result, parent=self.root)
+            self.report("Ошибка разбора формы", result)
             return
         self.target, self.rows = target, result
         self.show_rows()
@@ -220,10 +287,32 @@ class Window:
         self.output.configure(state="disabled")
         self.copy.configure(state="normal" if self.query else "disabled", text="Копировать запрос")
 
+    def report(self, title, text):
+        dialog = tk.Toplevel(self.root)
+        dialog.title(title)
+        dialog.transient(self.root)
+        output = ScrolledText(dialog, width=75, height=12, wrap="word", font=("Segoe UI", 10))
+        output.pack(fill="both", expand=True, padx=12, pady=12)
+        output.insert("1.0", text)
+        output.configure(state="disabled")
+        enable_editing(output)
+        button = ttk.Button(dialog, text="Копировать текст", command=lambda: self.copy_text(text, button))
+        button.pack(side="left", padx=12, pady=(0, 12))
+        ttk.Button(dialog, text="Закрыть", command=dialog.destroy).pack(side="right", padx=12, pady=(0, 12))
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        output.focus_set()
+
+    def copy_text(self, text, button):
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+        except tk.TclError:
+            button.configure(text="Буфер занят. Повторить")
+        else:
+            button.configure(text="Скопировано")
+
     def copy_query(self):
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self.query)
-        self.copy.configure(text="Скопировано")
+        self.copy_text(self.query, self.copy)
 
 
 def main():
