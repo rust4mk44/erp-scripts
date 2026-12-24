@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Document>
+    <Properties><Name>ЗаказКлиента</Name></Properties>
+    <ChildObjects>
+      <Attribute><Properties>
+        <Name>Контрагент</Name>
+        <Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Контрагент</v8:content></v8:item></Synonym>
+      </Properties></Attribute>
+      <TabularSection>
+        <Properties><Name>Товары</Name></Properties>
+        <ChildObjects>
+          <Attribute><Properties><Name>Количество</Name></Properties></Attribute>
+          <Attribute><Properties><Name>Сумма</Name></Properties></Attribute>
+        </ChildObjects>
+      </TabularSection>
+    </ChildObjects>
+  </Document>
+</MetaDataObject>

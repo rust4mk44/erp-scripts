@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <ChildItems>
+    <InputField name="Контрагент" id="1">
+      <DataPath>Объект.Контрагент</DataPath>
+      <Title><v8:item><v8:lang>ru</v8:lang><v8:content>Покупатель</v8:content></v8:item></Title>
+    </InputField>
+    <Table name="Товары" id="2">
+      <DataPath>Объект.Товары</DataPath>
+      <ChildItems>
+        <InputField name="ТоварыКоличество" id="3"><DataPath>Объект.Товары.Количество</DataPath></InputField>
+        <InputField name="ТоварыСумма" id="4"><DataPath>Объект.Товары.Сумма</DataPath></InputField>
+      </ChildItems>
+    </Table>
+    <LabelField name="Итого" id="5"><DataPath>Итого</DataPath></LabelField>
+  </ChildItems>
+  <Attributes>
+    <Attribute name="Объект" id="1"><MainAttribute>true</MainAttribute></Attribute>
+    <Attribute name="Итого" id="2"/>
+  </Attributes>
+</Form>

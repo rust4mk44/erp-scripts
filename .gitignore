@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+graphify-out/
+.codebase-memory/
+*.v8i
+*.local.json
+dist/
+build/
+*.spec
