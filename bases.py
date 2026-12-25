@@ -6,6 +6,7 @@ import re
 import sys
 from struct import calcsize
 
+from com32 import run_com32
 from inspector import Field, KINDS
 
 
@@ -115,7 +116,15 @@ def connector_error(exc):
             f"Компонент {other} бит — {alternate}.\n\n{hint}")
 
 
+def _use_com32():
+    return BITS == 64 and registration(64) != "найден" and registration(32) == "найден"
+
+
 def check_connector():
+    if _use_com32():
+        run_com32()
+        return (f"{PROGID} запущен. Python 64 бит, COM 1С 32 бита через Windows PowerShell.\n"
+                "Соединение с сервером и вход Windows не проверялись.")
     return _with_connector(lambda _: f"{PROGID} запущен. Python {BITS} бит.\n"
                            "Соединение с сервером и вход Windows не проверялись.")
 
@@ -144,6 +153,8 @@ def _with_connector(action):
 
 def load_live(base, target):
     connection = base.connection
+    if _use_com32():
+        return run_com32(connection, target)
 
     def fetch(connector):
         import pythoncom
