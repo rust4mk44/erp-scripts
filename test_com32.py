@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
@@ -9,6 +10,23 @@ from inspector import Field, Target
 
 
 class ConnectorRoutingTests(TestCase):
+    def test_restricted_powershell_message(self):
+        for output, error in ((b"RestrictedPowerShellLanguage\r\n", b""),
+                              (b"", b"\x8d\xa5 CannotCreateTypeConstrainedLanguage")):
+            with self.assertRaisesRegex(RuntimeError, "ERP-Inspector-x86.exe"):
+                com32._read_output(CompletedProcess([], 1, output, error))
+
+    def test_error_decoding(self):
+        for encoding in ("utf-8", "oem" if os.name == "nt" else "cp866"):
+            with self.assertRaisesRegex(RuntimeError, "Ошибка COM"):
+                com32._read_output(CompletedProcess([], 1, b"", "Ошибка COM".encode(encoding)))
+
+    @skipUnless(os.name == "nt" and bases.BITS == 32, "Python x86")
+    def test_native_x86_without_powershell(self):
+        with patch("bases.PROGID", "Scripting.Dictionary"), patch("bases.run_com32") as bridge:
+            self.assertIn("Python 32 бит", bases.check_connector())
+            bridge.assert_not_called()
+
     @patch("bases.BITS", 64)
     @patch("bases.registration", side_effect=lambda bits: "найден" if bits == 32 else "регистрация не найдена")
     @patch("bases.run_com32")

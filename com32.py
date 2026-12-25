@@ -10,6 +10,10 @@ from inspector import Field, KINDS
 # Команда неизменна. Данные пользователя передаются только через stdin в JSON.
 _COMMAND = r"""
 $ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    Write-Output 'RestrictedPowerShellLanguage'
+    exit 2
+}
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $stage = 'Запуск 32-разрядного COM'
 try {
@@ -57,6 +61,29 @@ try {
 """
 
 
+def _read_output(result):
+    if result.returncode:
+        raw = result.stdout.strip() or result.stderr.strip()
+        if b"RestrictedPowerShellLanguage" in raw or b"ConstrainedLanguage" in raw:
+            raise RuntimeError(
+                "Windows PowerShell работает в ограниченном режиме. COM 1С не запускался.\n"
+                "Для компонента 1С 32 бита запустите ERP-Inspector-x86.exe или используйте "
+                "32-разрядный Python с pywin32. Если это недоступно, обратитесь к администратору "
+                "для установки COM-компонента 1С x64."
+            )
+        try:
+            detail = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            detail = raw.decode("oem" if os.name == "nt" else "cp866", errors="replace")
+        if not detail:
+            detail = f"Код завершения {result.returncode}"
+        raise RuntimeError(f"V83.COMConnector, 32 бита. {detail}")
+    try:
+        return [Field(**row) for row in json.loads(result.stdout)]
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("Некорректный ответ от 32-разрядного процесса 1С.") from exc
+
+
 def run_com32(connection=None, target=None):
     shell = Path(os.environ["SystemRoot"]) / "SysWOW64/WindowsPowerShell/v1.0/powershell.exe"
     request = {}
@@ -65,7 +92,7 @@ def run_com32(connection=None, target=None):
     try:
         result = subprocess.run(
             [str(shell), "-NoProfile", "-NonInteractive", "-Command", _COMMAND],
-            input=json.dumps(request), capture_output=True, encoding="utf-8", errors="replace",
+            input=json.dumps(request).encode("ascii"), capture_output=True,
             creationflags=subprocess.CREATE_NO_WINDOW, timeout=120 if connection else 30,
         )
     except subprocess.TimeoutExpired as exc:
@@ -73,10 +100,4 @@ def run_com32(connection=None, target=None):
     except OSError as exc:
         raise RuntimeError("Не запустился Windows PowerShell x86. Используйте 32-разрядный "
                            f"Python с pywin32 или компонент 1С x64.\n{exc}") from exc
-    if result.returncode:
-        detail = result.stdout.strip() or result.stderr.strip() or f"Код завершения {result.returncode}"
-        raise RuntimeError(f"V83.COMConnector, 32 бита. {detail}")
-    try:
-        return [Field(**row) for row in json.loads(result.stdout)]
-    except (ValueError, TypeError) as exc:
-        raise RuntimeError("Некорректный ответ от 32-разрядного процесса 1С.") from exc
+    return _read_output(result)
